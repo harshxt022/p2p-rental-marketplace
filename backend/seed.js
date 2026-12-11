@@ -1,52 +1,243 @@
-const fs = require('fs');
 const path = require('path');
 const bcrypt = require('bcryptjs');
 const dotenv = require('dotenv');
 const mongoose = require('mongoose');
+
+dotenv.config({ path: path.join(__dirname, '.env') });
+
 const connectDB = require('./config/db');
+const { getCloudinary } = require('./config/cloudinary');
+const { SEED_FOLDER, UPLOAD_TRANSFORMATION } = require('./utils/imageStorage');
 const User = require('./models/User');
 const Item = require('./models/Item');
 const Booking = require('./models/Booking');
 const Conversation = require('./models/Conversation');
 const Message = require('./models/Message');
 const Review = require('./models/Review');
+const Notification = require('./models/Notification');
 
-dotenv.config({ path: path.join(__dirname, '.env') });
+// Real product photos from Pexels (free to use, no attribution required:
+// https://www.pexels.com/license/). Each photo was checked to match its listing;
+// photo pages are noted for credit.
+const pexels = (id) =>
+  `https://images.pexels.com/photos/${id}/pexels-photo-${id}.jpeg?auto=compress&cs=tinysrgb&w=1600`;
 
-const uploadsDir = path.join(__dirname, 'uploads');
+const SEED_PHOTOS = {
+  ps5: [
+    pexels(5961216), // pexels.com/photo/a-white-game-console-5961216
+    pexels(17103032) // pexels.com/photo/man-hand-holding-playstation-controller-17103032
+  ],
+  dslr: [
+    pexels(30758148), // pexels.com/photo/sony-fx3-camera-with-samyang-lens-on-orange-background-30758148
+    pexels(3069870) // pexels.com/photo/black-sony-alpha-7s-ii-dslr-camera-3069870
+  ],
+  tent: [
+    pexels(5113973), // pexels.com/photo/camping-tents-in-near-the-mountain-5113973
+    pexels(4268158) // pexels.com/photo/camping-tents-on-mountain-slope-in-countryside-4268158
+  ],
+  macbook: [
+    pexels(812264), // pexels.com/photo/photo-of-a-macbook-air-812264
+    pexels(943596) // pexels.com/photo/close-up-photography-of-macbook-air-943596
+  ],
+  drill: [
+    pexels(30413428) // pexels.com/photo/close-up-of-power-drills-on-a-workbench-30413428
+  ],
+  headphones: [
+    pexels(33174697) // pexels.com/photo/black-over-ear-headphones-on-wooden-background-33174697
+  ],
+  ebike: [
+    pexels(8811560), // pexels.com/photo/a-black-bicycle-parked-on-the-street-8811560
+    pexels(9538575) // pexels.com/photo/black-city-bike-parked-beside-white-wall-9538575
+  ],
+  projector: [
+    pexels(6062806), // pexels.com/photo/a-white-projector-6062806
+    pexels(34786572) // pexels.com/photo/cozy-outdoor-movie-night-setup-with-projector-screen-34786572
+  ]
+};
 
-const writeSvgAsset = (filename, title, subtitle, accent) => {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#fff8f5"/>
-      <stop offset="100%" stop-color="#f6ece6"/>
-    </linearGradient>
-  </defs>
-  <rect width="800" height="600" fill="url(#bg)"/>
-  <circle cx="660" cy="120" r="140" fill="${accent}" opacity="0.14"/>
-  <circle cx="140" cy="490" r="160" fill="#006d30" opacity="0.08"/>
-  <rect x="64" y="64" width="672" height="472" rx="32" fill="#ffffff" stroke="#e0c0b1" stroke-width="2"/>
-  <rect x="108" y="112" width="140" height="36" rx="18" fill="${accent}"/>
-  <text x="178" y="136" text-anchor="middle" font-family="Arial, sans-serif" font-size="16" font-weight="700" fill="#ffffff">RentMate</text>
-  <text x="108" y="290" font-family="Arial, sans-serif" font-size="38" font-weight="800" fill="#1f1b17">${title}</text>
-  <text x="108" y="342" font-family="Arial, sans-serif" font-size="22" font-weight="500" fill="#584237">${subtitle}</text>
-  <rect x="108" y="420" width="220" height="48" rx="24" fill="#ffdbca"/>
-  <text x="218" y="450" text-anchor="middle" font-family="Arial, sans-serif" font-size="18" font-weight="700" fill="#9d4300">Verified Local Gear</text>
-</svg>`;
-  fs.writeFileSync(path.join(uploadsDir, filename), svg, 'utf8');
-  return `/uploads/${filename}`;
+const DEMO_USERS = [
+  {
+    name: 'Rahul Sharma',
+    email: 'rahul@demo.com',
+    phone: '9876543210',
+    city: 'Chandigarh',
+    isVerified: true,
+    ratingSum: 24,
+    ratingCount: 5
+  },
+  {
+    name: 'Priya Nair',
+    email: 'priya@demo.com',
+    phone: '9876501234',
+    city: 'Mohali',
+    isVerified: true,
+    ratingSum: 19,
+    ratingCount: 4
+  }
+];
+
+// Each owner gets 4 listings, so either demo account sees a full row of the
+// other's gear on the home page.
+const DEMO_ITEMS = [
+  {
+    owner: 'priya@demo.com',
+    photos: 'ps5',
+    title: 'PlayStation 5 + 2 Controllers',
+    description: 'PS5 Disc Edition with two DualSense wireless controllers, HDMI 2.1 cable, FIFA 24 and God of War Ragnarok.',
+    category: 'Gaming & Consoles',
+    city: 'Mohali',
+    dailyRate: 500,
+    securityDeposit: 3000
+  },
+  {
+    owner: 'rahul@demo.com',
+    photos: 'dslr',
+    title: 'Sony Alpha DSLR Camera Kit',
+    description: 'Full-frame Sony DSLR camera with 28-70mm zoom lens, two batteries, 64GB SD card, and padded carry bag.',
+    category: 'Cameras & Optics',
+    city: 'Chandigarh',
+    dailyRate: 1200,
+    securityDeposit: 5000
+  },
+  {
+    owner: 'rahul@demo.com',
+    photos: 'tent',
+    title: 'Quechua 4-Person Camping Tent',
+    description: 'Waterproof dome camping tent with rainfly, ground tarp, and 2 sleeping mats. Ideal for weekend treks.',
+    category: 'Camping & Outdoors',
+    city: 'Panchkula',
+    dailyRate: 350,
+    securityDeposit: 1000
+  },
+  {
+    owner: 'priya@demo.com',
+    photos: 'macbook',
+    title: 'MacBook Air M2 16GB / 512GB',
+    description: 'Mint condition MacBook Air M2 with charger and USB-C hub for editing, travel, or client presentations.',
+    category: 'Laptops & Tech',
+    city: 'Delhi NCR',
+    dailyRate: 900,
+    securityDeposit: 6000
+  },
+  {
+    owner: 'rahul@demo.com',
+    photos: 'drill',
+    title: 'Bosch 18V Cordless Drill & Bit Set',
+    description: 'Heavy-duty cordless drill driver with dual lithium batteries, fast charger, and 40-piece bit kit.',
+    category: 'Power Tools & DIY',
+    city: 'Ludhiana',
+    dailyRate: 250,
+    securityDeposit: 800
+  },
+  {
+    owner: 'priya@demo.com',
+    photos: 'headphones',
+    title: 'Sony WH-1000XM5 ANC Headphones',
+    description: 'Active noise cancelling wireless headphones with 30-hour battery life, hard case, and flight adapter.',
+    category: 'Sound & AV',
+    city: 'Chandigarh',
+    dailyRate: 200,
+    securityDeposit: 1200
+  },
+  {
+    owner: 'rahul@demo.com',
+    photos: 'ebike',
+    title: 'Fat-Tyre Electric Bike (E-Bike)',
+    description: 'Pedal-assist fat-tyre e-bike with up to 50 km range per charge. Helmet, lock and charger included for multi-day rentals.',
+    category: 'Fitness & Cycles',
+    city: 'Bangalore',
+    dailyRate: 600,
+    securityDeposit: 4000
+  },
+  {
+    owner: 'priya@demo.com',
+    photos: 'projector',
+    title: 'BenQ Full-HD Home Projector + 100" Screen',
+    description: 'BenQ 1080p home cinema projector with a 100-inch pull-down screen, HDMI cable and a portable speaker. Perfect for movie nights and presentations.',
+    category: 'Sound & AV',
+    city: 'Mumbai',
+    dailyRate: 700,
+    securityDeposit: 5000
+  }
+];
+
+// Uploads the demo photos to Cloudinary into the "rentmate/seed" folder under
+// fixed names, so re-seeding overwrites instead of piling up duplicates. Without
+// Cloudinary keys, or if an upload fails, the Pexels URL is used directly.
+const resolveSeedPhotos = async () => {
+  const cloudinary = getCloudinary();
+  if (!cloudinary) {
+    console.warn('Cloudinary not configured: seed items will use Pexels image URLs directly.');
+  }
+  let uploaded = 0;
+  const entries = await Promise.all(
+    Object.entries(SEED_PHOTOS).map(async ([key, urls]) => {
+      const resolved = await Promise.all(
+        urls.map(async (url, idx) => {
+          if (!cloudinary) return url;
+          try {
+            const result = await cloudinary.uploader.upload(url, {
+              folder: SEED_FOLDER,
+              public_id: `${key}-${idx + 1}`,
+              overwrite: true,
+              invalidate: true,
+              resource_type: 'image',
+              transformation: UPLOAD_TRANSFORMATION
+            });
+            uploaded += 1;
+            return result.secure_url;
+          } catch (err) {
+            const reason = err?.error?.message || err?.message || 'unknown error';
+            console.warn(`Cloudinary upload failed for ${key}-${idx + 1} (${reason}); using Pexels URL.`);
+            return url;
+          }
+        })
+      );
+      return [key, resolved];
+    })
+  );
+  if (cloudinary) console.log(`Uploaded ${uploaded} demo photos to Cloudinary (folder ${SEED_FOLDER}).`);
+  return Object.fromEntries(entries);
+};
+
+// `npm run seed:photos`: gives the demo listings their photos and adds any demo
+// listing that is missing. Never deletes users, listings, bookings or chats.
+const refreshDemoCatalog = async (photos) => {
+  const owners = await User.find({ email: { $in: DEMO_USERS.map((u) => u.email) } }).select('_id email');
+  const ownerId = (email) => owners.find((u) => u.email === email)?._id;
+  let updated = 0;
+  let added = 0;
+  for (const { owner, photos: key, ...fields } of DEMO_ITEMS) {
+    const result = await Item.updateMany({ title: fields.title }, { $set: { images: photos[key] } });
+    if (result.matchedCount > 0) {
+      updated += result.matchedCount;
+      console.log(`  photos updated: ${fields.title}`);
+    } else if (ownerId(owner)) {
+      await Item.create({ ...fields, owner: ownerId(owner), images: photos[key] });
+      added += 1;
+      console.log(`  listing added:  ${fields.title}`);
+    } else {
+      console.log(`  skipped (demo owner ${owner} not found): ${fields.title}`);
+    }
+  }
+  console.log(`Done: ${updated} demo listing(s) updated, ${added} added. Nothing was deleted.`);
 };
 
 const seed = async () => {
   await connectDB();
 
-  if (!fs.existsSync(uploadsDir)) {
-    fs.mkdirSync(uploadsDir, { recursive: true });
+  // Upload photos before wiping data, so a slow or failed upload never leaves an empty DB.
+  const photos = await resolveSeedPhotos();
+
+  if (process.argv.includes('--photos-only')) {
+    await refreshDemoCatalog(photos);
+    await mongoose.disconnect();
+    return;
   }
 
   await Promise.all([
     Review.deleteMany({}),
+    Notification.deleteMany({}),
     Message.deleteMany({}),
     Conversation.deleteMany({}),
     Booking.deleteMany({}),
@@ -55,101 +246,18 @@ const seed = async () => {
   ]);
 
   const hashedPassword = await bcrypt.hash('123456', 10);
+  const users = await User.create(DEMO_USERS.map((u) => ({ ...u, password: hashedPassword })));
+  const ownerId = (email) => users.find((u) => u.email === email)._id;
 
-  const [rahul, priya] = await User.create([
-    {
-      name: 'Rahul Sharma',
-      email: 'rahul@demo.com',
-      password: hashedPassword,
-      phone: '9876543210',
-      city: 'Chandigarh',
-      isVerified: true,
-      ratingSum: 24,
-      ratingCount: 5
-    },
-    {
-      name: 'Priya Nair',
-      email: 'priya@demo.com',
-      password: hashedPassword,
-      phone: '9876501234',
-      city: 'Mohali',
-      isVerified: true,
-      ratingSum: 19,
-      ratingCount: 4
-    }
-  ]);
+  await Item.create(
+    DEMO_ITEMS.map(({ owner, photos: key, ...fields }) => ({
+      ...fields,
+      owner: ownerId(owner),
+      images: photos[key]
+    }))
+  );
 
-  const ps5Img = writeSvgAsset('seed-ps5.svg', 'PlayStation 5 Console', '2 DualSense Controllers + FIFA 24', '#f97316');
-  const dslrImg = writeSvgAsset('seed-dslr.svg', 'Sony Alpha DSLR Kit', '28-70mm Lens + 64GB Card + Bag', '#9d4300');
-  const tentImg = writeSvgAsset('seed-tent.svg', 'Quechua Camping Tent', '4-Person Waterproof + Sleeping Mats', '#006d30');
-  const macImg = writeSvgAsset('seed-macbook.svg', 'MacBook Air M2', '16GB RAM / 512GB SSD Creator Rig', '#f97316');
-  const drillImg = writeSvgAsset('seed-drill.svg', 'Bosch 18V Drill Kit', 'Twin Batteries + 40-pc Bit Case', '#9d4300');
-  const audioImg = writeSvgAsset('seed-headphones.svg', 'Sony WH-1000XM5', 'Noise Cancelling + Travel Case', '#006d30');
-
-  await Item.create([
-    {
-      owner: priya._id,
-      title: 'PlayStation 5 + 2 Controllers',
-      description: 'PS5 Disc Edition with two DualSense wireless controllers, HDMI 2.1 cable, FIFA 24 and God of War Ragnarok.',
-      category: 'Gaming & Consoles',
-      city: 'Mohali',
-      dailyRate: 500,
-      securityDeposit: 3000,
-      images: [ps5Img]
-    },
-    {
-      owner: rahul._id,
-      title: 'Sony Alpha DSLR Camera Kit',
-      description: 'Full-frame Sony DSLR camera with 28-70mm zoom lens, two batteries, 64GB SD card, and padded carry bag.',
-      category: 'Cameras & Optics',
-      city: 'Chandigarh',
-      dailyRate: 1200,
-      securityDeposit: 5000,
-      images: [dslrImg]
-    },
-    {
-      owner: rahul._id,
-      title: 'Quechua 4-Person Camping Tent',
-      description: 'Waterproof dome camping tent with rainfly, ground tarp, and 2 sleeping mats. Ideal for weekend treks.',
-      category: 'Camping & Outdoors',
-      city: 'Panchkula',
-      dailyRate: 350,
-      securityDeposit: 1000,
-      images: [tentImg]
-    },
-    {
-      owner: priya._id,
-      title: 'MacBook Air M2 16GB / 512GB',
-      description: 'Mint condition MacBook Air M2 with charger and USB-C hub for editing, travel, or client presentations.',
-      category: 'Laptops & Tech',
-      city: 'Delhi NCR',
-      dailyRate: 900,
-      securityDeposit: 6000,
-      images: [macImg]
-    },
-    {
-      owner: rahul._id,
-      title: 'Bosch 18V Cordless Drill & Bit Set',
-      description: 'Heavy-duty cordless drill driver with dual lithium batteries, fast charger, and 40-piece bit kit.',
-      category: 'Power Tools & DIY',
-      city: 'Ludhiana',
-      dailyRate: 250,
-      securityDeposit: 800,
-      images: [drillImg]
-    },
-    {
-      owner: priya._id,
-      title: 'Sony WH-1000XM5 ANC Headphones',
-      description: 'Active noise cancelling wireless headphones with 30-hour battery life, hard case, and flight adapter.',
-      category: 'Sound & AV',
-      city: 'Chandigarh',
-      dailyRate: 200,
-      securityDeposit: 1200,
-      images: [audioImg]
-    }
-  ]);
-
-  console.log('Seed completed: 2 demo users and 6 items created.');
+  console.log(`Seed completed: ${users.length} demo users and ${DEMO_ITEMS.length} items created.`);
   await mongoose.disconnect();
 };
 

@@ -1,19 +1,26 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { format } from 'date-fns';
-import { Bell, CheckCheck } from 'lucide-react';
+import { formatDistanceToNow } from 'date-fns';
+import { Bell, CheckCheck, Trash2 } from 'lucide-react';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
+import useDismiss from '../hooks/useDismiss';
+
+const WORKSPACE_LINKS = ['/incoming-orders', '/my-rentals'];
 
 export default function NotificationBell() {
   const { user } = useAuth();
   const socket = useSocket();
   const navigate = useNavigate();
+  const containerRef = useRef(null);
 
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
+
+  const close = useCallback(() => setOpen(false), []);
+  useDismiss(open, close, containerRef);
 
   const loadNotifications = useCallback(async () => {
     if (!user) {
@@ -26,7 +33,7 @@ export default function NotificationBell() {
       setNotifications(data.notifications || []);
       setUnreadCount(data.unreadCount || 0);
     } catch {
-      setNotifications([]);
+      // keep whatever we had; the bell is non-critical
     }
   }, [user]);
 
@@ -35,14 +42,19 @@ export default function NotificationBell() {
   }, [loadNotifications]);
 
   useEffect(() => {
-    if (!socket) return;
+    if (!socket) return undefined;
     const handleNewNotification = (notif) => {
       setNotifications((prev) => [notif, ...prev.filter((n) => n._id !== notif._id)].slice(0, 30));
       setUnreadCount((prev) => prev + 1);
     };
     socket.on('new_notification', handleNewNotification);
-    return () => socket.off('new_notification', handleNewNotification);
-  }, [socket]);
+    // Catch up on anything missed while the socket was disconnected.
+    socket.on('connect', loadNotifications);
+    return () => {
+      socket.off('new_notification', handleNewNotification);
+      socket.off('connect', loadNotifications);
+    };
+  }, [socket, loadNotifications]);
 
   const handleMarkAllRead = async () => {
     try {
@@ -50,28 +62,28 @@ export default function NotificationBell() {
       setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
       setUnreadCount(0);
     } catch {
-      return;
+      // ignore
+    }
+  };
+
+  const handleClearRead = async () => {
+    try {
+      await api.delete('/notifications/read');
+      setNotifications((prev) => prev.filter((n) => !n.isRead));
+    } catch {
+      // ignore
     }
   };
 
   const handleOpenNotification = async (notif) => {
     setOpen(false);
     if (!notif.isRead) {
-      try {
-        await api.patch(`/notifications/${notif._id}/read`);
-        setNotifications((prev) =>
-          prev.map((n) => (n._id === notif._id ? { ...n, isRead: true } : n))
-        );
-        setUnreadCount((prev) => Math.max(0, prev - 1));
-      } catch {
-        setUnreadCount((prev) => prev);
-      }
+      setNotifications((prev) => prev.map((n) => (n._id === notif._id ? { ...n, isRead: true } : n)));
+      setUnreadCount((prev) => Math.max(0, prev - 1));
+      api.patch(`/notifications/${notif._id}/read`).catch(() => {});
     }
 
-    if (
-      notif.bookingId &&
-      (notif.link === '/incoming-orders' || notif.link === '/my-rentals')
-    ) {
+    if (notif.bookingId && WORKSPACE_LINKS.includes(notif.link)) {
       navigate(`${notif.link}?bookingId=${notif.bookingId}`);
     } else {
       navigate(notif.link || '/dashboard');
@@ -80,12 +92,15 @@ export default function NotificationBell() {
 
   if (!user) return null;
 
+  const hasRead = notifications.some((n) => n.isRead);
+
   return (
-    <div className="relative">
+    <div className="relative" ref={containerRef}>
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        aria-label="Notifications"
+        aria-label={`Notifications${unreadCount ? ` (${unreadCount} unread)` : ''}`}
+        aria-expanded={open}
         className="relative p-2 rounded-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container-low transition-colors"
       >
         <Bell className="w-5 h-5" />
@@ -97,28 +112,37 @@ export default function NotificationBell() {
       </button>
 
       {open && (
-        <div
-          onMouseLeave={() => setOpen(false)}
-          className="absolute right-0 mt-2 w-80 sm:w-96 bg-surface-container-lowest rounded-2xl shadow-[0_12px_24px_-4px_rgba(41,37,36,0.14)] border border-surface-container overflow-hidden z-50"
-        >
-          <div className="px-4 py-3 border-b border-surface-container bg-surface-container-low flex items-center justify-between">
+        <div className="fixed sm:absolute left-3 right-3 sm:left-auto sm:right-0 top-20 sm:top-auto sm:mt-2 sm:w-96 bg-surface-container-lowest rounded-2xl shadow-[0_12px_24px_-4px_rgba(41,37,36,0.14)] border border-surface-container overflow-hidden z-50">
+          <div className="px-4 py-3 border-b border-surface-container bg-surface-container-low flex items-center justify-between gap-3">
             <span className="text-label-md text-on-surface">Notifications</span>
-            {unreadCount > 0 && (
-              <button
-                type="button"
-                onClick={handleMarkAllRead}
-                className="inline-flex items-center gap-1 text-label-sm text-primary hover:underline"
-              >
-                <CheckCheck className="w-3.5 h-3.5" />
-                Mark all read
-              </button>
-            )}
+            <div className="flex items-center gap-3">
+              {unreadCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleMarkAllRead}
+                  className="inline-flex items-center gap-1 text-label-sm text-primary hover:underline"
+                >
+                  <CheckCheck className="w-3.5 h-3.5" />
+                  Mark all read
+                </button>
+              )}
+              {hasRead && (
+                <button
+                  type="button"
+                  onClick={handleClearRead}
+                  className="inline-flex items-center gap-1 text-label-sm text-on-surface-variant hover:text-error"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Clear read
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="max-h-96 overflow-y-auto divide-y divide-surface-container">
             {notifications.length === 0 ? (
               <p className="p-6 text-center text-body-sm text-on-surface-variant">
-                No notifications yet.
+                You're all caught up.
               </p>
             ) : (
               notifications.map((notif) => (
@@ -143,7 +167,7 @@ export default function NotificationBell() {
                       </p>
                     )}
                     <p className="text-[11px] text-outline mt-1">
-                      {format(new Date(notif.createdAt), 'dd MMM, hh:mm a')}
+                      {formatDistanceToNow(new Date(notif.createdAt), { addSuffix: true })}
                     </p>
                   </div>
                 </button>

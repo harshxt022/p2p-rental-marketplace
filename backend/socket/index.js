@@ -1,10 +1,16 @@
 const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
+const mongoose = require('mongoose');
+const Conversation = require('../models/Conversation');
+const Booking = require('../models/Booking');
 
 const extractId = (val) => {
   if (!val) return '';
   return val._id ? val._id.toString() : val.toString();
 };
+
+const isObjectId = (value) =>
+  typeof value === 'string' && value.length === 24 && mongoose.isValidObjectId(value);
 
 const setupSocket = (server, app) => {
   const io = new Server(server, {
@@ -29,11 +35,20 @@ const setupSocket = (server, app) => {
   });
 
   io.on('connection', (socket) => {
+    // Re-runs on every (re)connection, so the personal room is always restored.
     socket.join(`user:${socket.userId}`);
 
-    socket.on('join_chat', (conversationId) => {
-      if (conversationId) {
-        socket.join(`chat:${conversationId}`);
+    // Room joins are authorised: only participants may listen to a chat or booking.
+    socket.on('join_chat', async (conversationId) => {
+      if (!isObjectId(conversationId)) return;
+      try {
+        const allowed = await Conversation.exists({
+          _id: conversationId,
+          participants: socket.userId
+        });
+        if (allowed) socket.join(`chat:${conversationId}`);
+      } catch {
+        // ignore malformed / transient errors
       }
     });
 
@@ -43,9 +58,16 @@ const setupSocket = (server, app) => {
       }
     });
 
-    socket.on('join_booking', (bookingId) => {
-      if (bookingId) {
-        socket.join(`booking:${bookingId}`);
+    socket.on('join_booking', async (bookingId) => {
+      if (!isObjectId(bookingId)) return;
+      try {
+        const allowed = await Booking.exists({
+          _id: bookingId,
+          $or: [{ renter: socket.userId }, { owner: socket.userId }]
+        });
+        if (allowed) socket.join(`booking:${bookingId}`);
+      } catch {
+        // ignore malformed / transient errors
       }
     });
 

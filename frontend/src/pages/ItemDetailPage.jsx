@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { DayPicker } from 'react-day-picker';
 import 'react-day-picker/style.css';
-import { differenceInCalendarDays, format } from 'date-fns';
+import { addDays, differenceInCalendarDays, format } from 'date-fns';
 import {
   MapPin,
   Star,
@@ -10,13 +10,19 @@ import {
   MessageSquare,
   Calendar,
   ShieldCheck,
-  Package
+  Package,
+  PauseCircle,
+  Pencil,
+  Tag
 } from 'lucide-react';
-import api from '../services/api';
+import api, { getErrorMessage } from '../services/api';
 import { getImageUrl, formatRating } from '../constants';
 import { useAuth } from '../context/AuthContext';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
+
+const MAX_RENTAL_DAYS = 90;
+const MAX_ADVANCE_DAYS = 365;
 
 const toLocalDayFromUtc = (isoValue) => {
   const d = new Date(isoValue);
@@ -30,6 +36,7 @@ export default function ItemDetailPage() {
 
   const [item, setItem] = useState(null);
   const [reviews, setReviews] = useState([]);
+  const [itemRating, setItemRating] = useState(null);
   const [bookedRanges, setBookedRanges] = useState([]);
   const [activeImage, setActiveImage] = useState(0);
   const [range, setRange] = useState(undefined);
@@ -47,6 +54,7 @@ export default function ItemDetailPage() {
         ]);
         setItem(itemRes.data.item);
         setReviews(itemRes.data.reviews || []);
+        setItemRating(itemRes.data.itemRating || null);
         setBookedRanges(bookedRes.data.bookedRanges || []);
       } catch {
         setItem(null);
@@ -54,6 +62,9 @@ export default function ItemDetailPage() {
         setLoading(false);
       }
     };
+    setRange(undefined);
+    setActiveImage(0);
+    setError('');
     loadData();
   }, [id]);
 
@@ -64,14 +75,19 @@ export default function ItemDetailPage() {
       from: toLocalDayFromUtc(r.startDate),
       to: toLocalDayFromUtc(r.endDate)
     }));
-    return [{ before: today }, ...ranges];
+    return [{ before: today }, { after: addDays(today, MAX_ADVANCE_DAYS) }, ...ranges];
   }, [bookedRanges]);
+
+  const today = useMemo(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  }, []);
 
   const pricing = useMemo(() => {
     if (!item || !range?.from) return null;
     const end = range.to || range.from;
     const days = differenceInCalendarDays(end, range.from) + 1;
-    if (days < 1) return null;
+    if (days < 1 || days > MAX_RENTAL_DAYS) return null;
     const baseRent = days * item.dailyRate;
     const discount = days >= 7 ? Math.round(baseRent * 0.1) : 0;
     const rentAmount = baseRent - discount;
@@ -91,7 +107,7 @@ export default function ItemDetailPage() {
       });
       navigate(`/chats?id=${data.conversation._id}`);
     } catch (err) {
-      setError(err.response?.data?.message || 'Unable to start chat');
+      setError(getErrorMessage(err, 'Unable to start chat'));
     }
   };
 
@@ -114,13 +130,23 @@ export default function ItemDetailPage() {
       });
       navigate(`/booking/${data.booking._id}`);
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to create booking request');
+      setError(getErrorMessage(err, 'Failed to create booking request'));
+      if (err.response?.status === 409) {
+        api
+          .get(`/bookings/item/${item._id}/booked-dates`)
+          .then(({ data }) => setBookedRanges(data.bookedRanges || []))
+          .catch(() => {});
+      }
     } finally {
       setSubmitting(false);
     }
   };
 
-  const isOwner = user && item?.owner?._id === user._id;
+  const isOwner = Boolean(user && item?.owner?._id === user._id);
+  const isPaused = item && item.isActive === false;
+  const selectedDays =
+    range?.from ? differenceInCalendarDays(range.to || range.from, range.from) + 1 : 0;
+  const tooLong = selectedDays > MAX_RENTAL_DAYS;
 
   return (
     <div className="min-h-screen flex flex-col bg-background">
@@ -139,7 +165,7 @@ export default function ItemDetailPage() {
                 <div className="h-80 sm:h-96 bg-surface-container flex items-center justify-center">
                   {item.images && item.images.length > 0 ? (
                     <img
-                      src={getImageUrl(item.images[activeImage] || item.images[0])}
+                      src={getImageUrl(item.images[activeImage] || item.images[0], 1200)}
                       alt={item.title}
                       className="w-full h-full object-cover"
                     />
@@ -158,7 +184,7 @@ export default function ItemDetailPage() {
                           activeImage === idx ? 'border-primary-container' : 'border-transparent'
                         }`}
                       >
-                        <img src={getImageUrl(img)} alt="" className="w-full h-full object-cover" />
+                        <img src={getImageUrl(img, 200)} alt="" className="w-full h-full object-cover" />
                       </button>
                     ))}
                   </div>
@@ -174,6 +200,18 @@ export default function ItemDetailPage() {
                     <MapPin className="w-4 h-4 text-primary-container" />
                     {item.city}
                   </span>
+                  {itemRating?.count > 0 && (
+                    <span className="inline-flex items-center gap-1 text-body-sm text-on-surface">
+                      <Star className="w-4 h-4 text-primary fill-primary" />
+                      {itemRating.average} ({itemRating.count} {itemRating.count === 1 ? 'review' : 'reviews'})
+                    </span>
+                  )}
+                  {isPaused && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-surface-container-high text-on-surface-variant text-label-sm">
+                      <PauseCircle className="w-3.5 h-3.5" />
+                      Paused
+                    </span>
+                  )}
                 </div>
                 <h1 className="text-headline-lg text-on-surface">{item.title}</h1>
                 <p className="text-body-lg text-on-surface-variant mt-3 whitespace-pre-line">
@@ -216,9 +254,15 @@ export default function ItemDetailPage() {
               </div>
 
               <div className="bg-surface-container-lowest rounded-2xl border border-surface-container p-6">
-                <h2 className="text-headline-md text-on-surface mb-4">
-                  Renter Reviews ({reviews.length})
-                </h2>
+                <div className="flex items-center justify-between gap-3 mb-4">
+                  <h2 className="text-headline-md text-on-surface">Renter Reviews ({reviews.length})</h2>
+                  {itemRating?.average && (
+                    <span className="inline-flex items-center gap-1 text-label-md text-primary">
+                      <Star className="w-4 h-4 fill-primary" />
+                      {itemRating.average} / 5 average
+                    </span>
+                  )}
+                </div>
                 {reviews.length === 0 ? (
                   <p className="text-body-md text-on-surface-variant">No reviews yet for this item.</p>
                 ) : (
@@ -266,11 +310,43 @@ export default function ItemDetailPage() {
                     <DayPicker
                       mode="range"
                       selected={range}
-                      onSelect={setRange}
+                      onSelect={(next) => {
+                        setError('');
+                        setRange(next);
+                      }}
                       disabled={disabledDays}
                       excludeDisabled
+                      startMonth={today}
+                      endMonth={addDays(today, MAX_ADVANCE_DAYS)}
                     />
                   </div>
+                  <div className="flex items-center justify-between mt-2 text-body-sm text-on-surface-variant">
+                    <span>
+                      {range?.from
+                        ? `${format(range.from, 'dd MMM')} → ${format(range.to || range.from, 'dd MMM yyyy')}`
+                        : 'Tap a start date, then an end date.'}
+                    </span>
+                    {range?.from && (
+                      <button
+                        type="button"
+                        onClick={() => setRange(undefined)}
+                        className="text-label-sm text-primary hover:underline"
+                      >
+                        Clear dates
+                      </button>
+                    )}
+                  </div>
+                  {pricing && pricing.days < 7 && pricing.days >= 4 && (
+                    <p className="mt-2 text-body-sm text-secondary inline-flex items-center gap-1">
+                      <Tag className="w-3.5 h-3.5" />
+                      Add {7 - pricing.days} more {7 - pricing.days === 1 ? 'day' : 'days'} to unlock 10% off.
+                    </p>
+                  )}
+                  {tooLong && (
+                    <p className="mt-2 text-body-sm text-error">
+                      A single rental can be at most {MAX_RENTAL_DAYS} days.
+                    </p>
+                  )}
                 </div>
 
                 {pricing && (
@@ -305,8 +381,29 @@ export default function ItemDetailPage() {
                 )}
 
                 {isOwner ? (
+                  <div className="mt-5 p-4 rounded-xl bg-surface-container-low text-center space-y-3">
+                    <p className="text-body-md text-on-surface-variant">
+                      This is your own listing{isPaused ? ' (currently paused)' : ''}.
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      <Link
+                        to={`/my-ads?edit=${item._id}`}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-primary-container text-on-primary text-label-md"
+                      >
+                        <Pencil className="w-4 h-4" />
+                        Edit Listing
+                      </Link>
+                      <Link
+                        to="/incoming-orders"
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-outline-variant bg-surface-container-lowest text-label-md text-on-surface"
+                      >
+                        Incoming Orders
+                      </Link>
+                    </div>
+                  </div>
+                ) : isPaused ? (
                   <p className="mt-5 text-center text-body-md text-on-surface-variant p-3 rounded-xl bg-surface-container-low">
-                    This is your own listing.
+                    The owner has paused this listing. It can't be booked right now.
                   </p>
                 ) : (
                   <button

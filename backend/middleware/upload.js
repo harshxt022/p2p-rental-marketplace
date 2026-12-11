@@ -1,29 +1,18 @@
-const fs = require('fs');
-const path = require('path');
 const multer = require('multer');
 
-const uploadsDir = path.join(__dirname, '..', 'uploads');
-if (!fs.existsSync(uploadsDir)) {
-  fs.mkdirSync(uploadsDir, { recursive: true });
-}
-
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, uploadsDir);
-  },
-  filename: (req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase();
-    const safeExt = ['.jpg', '.jpeg', '.png', '.webp'].includes(ext) ? ext : '.jpg';
-    cb(null, `${Date.now()}-${Math.round(Math.random() * 1e9)}${safeExt}`);
-  }
-});
+// Files are kept in memory and streamed straight to Cloudinary (see
+// utils/imageStorage.js), so nothing is written to the server's disk. This works
+// on hosts with ephemeral filesystems such as Render or Railway.
+const storage = multer.memoryStorage();
 
 const fileFilter = (req, file, cb) => {
   const allowed = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
   if (allowed.includes(file.mimetype)) {
     cb(null, true);
   } else {
-    cb(new Error('Only JPG, JPEG, PNG, and WEBP images are allowed'), false);
+    const err = new Error('Only JPG, JPEG, PNG, and WEBP images are allowed');
+    err.code = 'INVALID_FILE_TYPE';
+    cb(err, false);
   }
 };
 

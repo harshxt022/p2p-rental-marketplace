@@ -3,7 +3,7 @@ import { MapPin, Star, BadgeCheck, Package } from 'lucide-react';
 import { getImageUrl, formatRating } from '../constants';
 
 export default function ItemCard({ item }) {
-  const imageSrc = item.images && item.images.length > 0 ? getImageUrl(item.images[0]) : '';
+  const imageSrc = item.images && item.images.length > 0 ? getImageUrl(item.images[0], 640) : '';
 
   return (
     <Link

@@ -15,12 +15,13 @@ import api from '../services/api';
 import { formatRating } from '../constants';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
-import { STATUS_META } from '../utils/rentalProgress';
+import { formatInr, getStatusMeta } from '../utils/rentalProgress';
 import Navbar from '../components/Navbar';
 import Footer from '../components/Footer';
+import SignInPrompt, { PageSkeleton } from '../components/SignInPrompt';
 
 export default function Dashboard() {
-  const { user, openAuthModal } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const socket = useSocket();
   const [asOwner, setAsOwner] = useState([]);
   const [asRenter, setAsRenter] = useState([]);
@@ -40,24 +41,30 @@ export default function Dashboard() {
       setAsOwner(bookingsRes.data.asOwner || []);
       setAsRenter(bookingsRes.data.asRenter || []);
       setMyItems(itemsRes.data.items || []);
+    } catch {
+      // keep previous numbers; the page refreshes on the next booking event
     } finally {
       setLoading(false);
     }
   }, [user]);
 
   useEffect(() => {
-    loadDashboard();
-  }, [loadDashboard]);
+    if (!authLoading) loadDashboard();
+  }, [loadDashboard, authLoading]);
 
   useEffect(() => {
     if (!socket) return;
     socket.on('booking_updated', loadDashboard);
-    return () => socket.off('booking_updated', loadDashboard);
+    socket.on('connect', loadDashboard);
+    return () => {
+      socket.off('booking_updated', loadDashboard);
+      socket.off('connect', loadDashboard);
+    };
   }, [socket, loadDashboard]);
 
   const metrics = useMemo(() => {
     const earnings = asOwner
-      .filter((b) => b.isPaid || b.status === 'COMPLETED')
+      .filter((b) => b.isPaid)
       .reduce((sum, b) => sum + (b.rentAmount || 0), 0);
 
     const depositsHeld = [...asOwner, ...asRenter]
@@ -154,20 +161,13 @@ export default function Dashboard() {
     <div className="min-h-screen flex flex-col bg-background">
       <Navbar />
       <main className="flex-1 pt-28 pb-14 max-w-7xl w-full mx-auto px-margin md:px-margin-tablet lg:px-margin-desktop">
-        {!user ? (
-          <div className="bg-surface-container-lowest rounded-2xl border border-surface-container p-12 text-center">
-            <h1 className="text-headline-lg text-on-surface">Personal Dashboard</h1>
-            <p className="text-body-md text-on-surface-variant mt-2 mb-5">
-              Sign in to view your earnings, deposits, active rentals, and pending actions.
-            </p>
-            <button
-              type="button"
-              onClick={openAuthModal}
-              className="px-6 py-2.5 rounded-full bg-primary-container text-on-primary text-label-md"
-            >
-              Login / Sign Up
-            </button>
-          </div>
+        {authLoading ? (
+          <PageSkeleton />
+        ) : !user ? (
+          <SignInPrompt
+            title="Personal Dashboard"
+            message="Sign in to view your earnings, deposits, active rentals, and pending actions."
+          />
         ) : (
           <div className="space-y-8">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -184,7 +184,7 @@ export default function Dashboard() {
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-primary-container text-on-primary text-label-md shadow-[0_4px_14px_rgba(249,115,22,0.35)] hover:brightness-95"
                 >
                   <PlusCircle className="w-4 h-4" />
-                  <span>+ List New Gear</span>
+                  <span>List New Gear</span>
                 </Link>
                 <Link
                   to="/incoming-orders"
@@ -220,7 +220,7 @@ export default function Dashboard() {
                     <IndianRupee className="w-4 h-4 text-secondary" />
                   </div>
                   <p className="text-headline-lg text-on-surface font-extrabold">
-                    ₹{metrics.earnings}
+                    {formatInr(metrics.earnings)}
                   </p>
                   <p className="text-body-sm text-on-surface-variant mt-1">
                     From paid owner rentals
@@ -233,7 +233,7 @@ export default function Dashboard() {
                     <ShieldCheck className="w-4 h-4 text-primary-container" />
                   </div>
                   <p className="text-headline-lg text-on-surface font-extrabold">
-                    ₹{metrics.depositsHeld}
+                    {formatInr(metrics.depositsHeld)}
                   </p>
                   <p className="text-body-sm text-on-surface-variant mt-1">On live paid rentals</p>
                 </div>
@@ -323,10 +323,7 @@ export default function Dashboard() {
                 ) : (
                   <div className="divide-y divide-surface-container">
                     {recentActivity.map((b) => {
-                      const meta = STATUS_META[b.status] || {
-                        label: b.status,
-                        badgeClass: 'bg-surface-container text-on-surface'
-                      };
+                      const meta = getStatusMeta(b.status);
                       return (
                         <Link
                           key={`${b.roleLabel}-${b._id}`}
@@ -353,7 +350,7 @@ export default function Dashboard() {
                             </p>
                           </div>
                           <div className="text-right shrink-0">
-                            <p className="text-price-md text-on-surface">₹{b.totalAmount}</p>
+                            <p className="text-price-md text-on-surface">{formatInr(b.totalAmount)}</p>
                             <p className="text-body-sm text-primary">View →</p>
                           </div>
                         </Link>

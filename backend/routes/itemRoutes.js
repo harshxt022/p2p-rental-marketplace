@@ -8,8 +8,11 @@ const {
 } = require('../controllers/itemController');
 const { protect, optionalAuth } = require('../middleware/auth');
 const upload = require('../middleware/upload');
+const { validateIdParam } = require('../utils/http');
 
 const router = express.Router();
+
+router.param('id', validateIdParam);
 
 router.get('/', optionalAuth, listItems);
 router.get('/:id', getItemById);

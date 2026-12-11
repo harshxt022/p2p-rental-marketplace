@@ -1,14 +1,15 @@
 const Notification = require('../models/Notification');
+const { sendControllerError } = require('../utils/http');
 
 const listNotifications = async (req, res) => {
   try {
     const [notifications, unreadCount] = await Promise.all([
-      Notification.find({ user: req.user._id }).sort({ createdAt: -1 }).limit(30),
+      Notification.find({ user: req.user._id }).sort({ createdAt: -1 }).limit(30).lean(),
       Notification.countDocuments({ user: req.user._id, isRead: false })
     ]);
     return res.status(200).json({ notifications, unreadCount });
   } catch (err) {
-    return res.status(500).json({ message: err.message });
+    return sendControllerError(res, err);
   }
 };
 
@@ -20,7 +21,7 @@ const markAllRead = async (req, res) => {
     );
     return res.status(200).json({ message: 'All notifications marked as read' });
   } catch (err) {
-    return res.status(500).json({ message: err.message });
+    return sendControllerError(res, err);
   }
 };
 
@@ -36,8 +37,17 @@ const markOneRead = async (req, res) => {
     }
     return res.status(200).json({ notification });
   } catch (err) {
-    return res.status(500).json({ message: err.message });
+    return sendControllerError(res, err);
   }
 };
 
-module.exports = { listNotifications, markAllRead, markOneRead };
+const clearRead = async (req, res) => {
+  try {
+    const { deletedCount } = await Notification.deleteMany({ user: req.user._id, isRead: true });
+    return res.status(200).json({ message: 'Read notifications cleared', deletedCount });
+  } catch (err) {
+    return sendControllerError(res, err);
+  }
+};
+
+module.exports = { listNotifications, markAllRead, markOneRead, clearRead };
