@@ -6,7 +6,8 @@
     "start": "node server.js",
     "seed": "node seed.js",
     "seed:photos": "node seed.js --photos-only",
-    "migrate:images": "node scripts/migrate-uploads-to-cloudinary.js"
+    "migrate:images": "node scripts/migrate-uploads-to-cloudinary.js",
+    "db:copy": "node scripts/copy-database.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -19,5 +20,8 @@
     "multer": "^1.4.5-lts.1",
     "razorpay": "^2.9.4",
     "socket.io": "^4.8.1"
+  },
+  "engines": {
+    "node": ">=18"
   }
 }
